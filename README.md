@@ -332,5 +332,4 @@ No build step and no dependencies: plain ESM, `node:test`, Node ≥ 22.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). History lives in [`CHANGELOG/`](CHANGELOG/README.md) and is
-written at merge time.
+MIT — see [LICENSE](LICENSE). History is `git log`: one squash commit per PR, at its CalVer tag.
