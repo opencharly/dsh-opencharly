@@ -31,8 +31,6 @@ export interface OpenCharlyConfig {
     commitScript?: string;
     pushScript?: string;
     timeoutMs?: number;
-    /** What to do when a gate script cannot answer. Default `'allow'` (visible skip). */
-    onGateError?: 'allow' | 'deny';
   };
   soul?: {
     enabled?: boolean;

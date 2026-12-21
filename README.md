@@ -197,8 +197,7 @@ defensive reader; a wrong-typed value falls back to its default rather than thro
           root: ''                 # dir holding .claude/hooks/*-gate.sh
           commitScript: ''         # explicit absolute path; overrides root
           pushScript: ''
-          timeoutMs: 15000
-          onGateError: allow       # allow | deny — see "Fail-closed" below
+          timeoutMs: 600000        # longer than the gate scripts' own 570 s deadline
 
         soul:
           enabled: true
@@ -243,15 +242,19 @@ cwd → `$CLAUDE_PROJECT_DIR` → the process cwd**. The session's cwd comes fro
   exactly two things: `next()` (allow) or `{ kind: 'deny', reason }`. It never emits `ask`,
   so installing it cannot silently start prompting, and it cannot be defeated by a
   deployment that answers no questions.
-- **A gate that cannot run is a VISIBLE SKIP, never a fabricated block.** If the scripts
-  are not found, `resolveGateScripts` reports which kinds are missing and why, the gate
-  logs one line, and the call delegates. R7a: live or skip, never fake. Every skip is
-  logged once per distinct reason so a hot tool path cannot flood the log.
-- **`gates.onGateError`** decides what happens when a gate script exists but gives no
-  verdict — a spawn failure, a timeout, or an exit code that is neither the allow `0` nor
-  the block `2`. The default is `allow` (visible skip), because the scripts are a
-  discipline backstop and must not brick every git call in a checkout whose gate is
-  broken. Set it to `deny` to fail closed instead.
+- **A gate script that is not there is a visible skip.** `resolveGateScripts` reports which of
+  the two is missing and why, the seam logs one line per distinct reason, and the call
+  delegates: a checkout without the scripts is not one these gates belong to.
+- **A gate script that is there and gives no verdict holds the command.** A spawn failure, a
+  timeout, an exit code that is neither the allow `0` nor the block `2`, and an error in the
+  seam itself each deny the call with the reason. Commits and pushes have a script each, so a
+  broken push gate refuses pushes and nothing else. The way out is to fix the script; run it by
+  hand on `{"tool_input":{"command":"git push"}}` to see what it says.
+- **`gates.timeoutMs` is longer than the 570 s the gate scripts give themselves**, after which
+  they block. So a slow check ends with the script's own verdict; a shorter value refuses the
+  command when it runs out.
+- **`gates.enabled: false` turns the seam off**, for a profile that serves no umbrella checkout.
+  It is not a way past a broken gate.
 - **Anomalies are never silent.** A gate that spawns but errors, a watch whose job
   registry refuses the start, a `SOUL.md` that is absent, a checkout that is not an
   umbrella: each leaves a log line saying so.
