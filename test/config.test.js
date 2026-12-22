@@ -8,7 +8,6 @@ test('normalizeConfig fills every default when config is absent', () => {
     projectRoot: '',
     gates: { ...DEFAULT_CONFIG.gates },
     soul: { ...DEFAULT_CONFIG.soul },
-    watch: { ...DEFAULT_CONFIG.watch },
     rearm: { ...DEFAULT_CONFIG.rearm }
   });
 });
@@ -23,8 +22,7 @@ test('normalizeConfig keeps a well-formed override and defaults the rest', () =>
   const config = normalizeConfig({
     projectRoot: '/umbrella',
     gates: { enabled: false, timeoutMs: 2500 },
-    soul: { order: -500, maxBytes: 1024 },
-    watch: { intervalSec: 600, events: 'merged,stall' }
+    soul: { order: -500, maxBytes: 1024 }
   });
   assert.equal(config.projectRoot, '/umbrella');
   assert.equal(config.gates.enabled, false);
@@ -33,17 +31,13 @@ test('normalizeConfig keeps a well-formed override and defaults the rest', () =>
   assert.equal(config.soul.order, -500);
   assert.equal(config.soul.maxBytes, 1024);
   assert.equal(config.soul.sectionName, DEFAULT_CONFIG.soul.sectionName);
-  assert.equal(config.watch.intervalSec, 600);
-  assert.equal(config.watch.events, 'merged,stall');
-  assert.equal(config.watch.stallMin, DEFAULT_CONFIG.watch.stallMin);
 });
 
 test('normalizeConfig replaces a wrong-typed value with its default instead of throwing', () => {
   const config = normalizeConfig({
     projectRoot: 42,
     gates: { enabled: 'yes', root: null, timeoutMs: -1 },
-    soul: { enabled: 0, path: [], order: 'first', maxBytes: 'lots' },
-    watch: { intervalSec: '60', jobKind: {} }
+    soul: { enabled: 0, path: [], order: 'first', maxBytes: 'lots' }
   });
   assert.equal(config.projectRoot, DEFAULT_CONFIG.projectRoot);
   // A negative timeout is finite and therefore accepted as given; the caller owns it.
@@ -54,8 +48,6 @@ test('normalizeConfig replaces a wrong-typed value with its default instead of t
   assert.equal(config.soul.path, DEFAULT_CONFIG.soul.path);
   assert.equal(config.soul.order, null);
   assert.equal(config.soul.maxBytes, DEFAULT_CONFIG.soul.maxBytes);
-  assert.equal(config.watch.intervalSec, DEFAULT_CONFIG.watch.intervalSec);
-  assert.equal(config.watch.jobKind, DEFAULT_CONFIG.watch.jobKind);
 });
 
 test('normalizeConfig drops unknown keys so a typo cannot masquerade as a knob', () => {
@@ -64,16 +56,17 @@ test('normalizeConfig drops unknown keys so a typo cannot masquerade as a knob',
   assert.equal(config.gates.enabled, true);
   assert.equal('timeoutMS' in config.gates, false);
   assert.equal('enable' in config.gates, false);
+  assert.equal('watch' in normalizeConfig({ watch: { enabled: true } }), false);
 });
 
 test('normalizeConfig never mutates the frozen defaults', () => {
   const before = JSON.stringify(DEFAULT_CONFIG);
-  const config = normalizeConfig({ watch: { events: 'merged' } });
-  config.watch.events = 'nothing';
+  const config = normalizeConfig({ gates: { root: '/umbrella' } });
+  config.gates.root = 'nothing';
   config.soul.enabled = false;
   assert.equal(JSON.stringify(DEFAULT_CONFIG), before);
   assert.equal(Object.isFrozen(DEFAULT_CONFIG), true);
-  assert.equal(Object.isFrozen(DEFAULT_CONFIG.watch), true);
+  assert.equal(Object.isFrozen(DEFAULT_CONFIG.gates), true);
 });
 
 test('resolveProjectRoot takes the first non-blank candidate in the documented order', () => {

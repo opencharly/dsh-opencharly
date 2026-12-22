@@ -13,13 +13,11 @@
     - id: dsh-opencharly
       name: dsh-opencharly
       config:
-        # The four seams, each independently switchable. Deleting a key means
-        # "use the default", which is `true` for all four.
+        # The three seams, each independently switchable. Deleting a key means
+        # "use the default", which is `true` for all three.
         gates:
           enabled: true
         soul:
-          enabled: true
-        watch:
           enabled: true
         rearm:
           enabled: true
