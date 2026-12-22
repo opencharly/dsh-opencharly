@@ -295,53 +295,43 @@ test('SEAM 1 logs a HALF-resolved gate set as skipped and still runs the present
   }
 });
 
-test('SEAM 1 treats an ANOMALOUS gate exit as no verdict: visible, never a fabricated block', async () => {
-  const root = tempCheckout();
-  const { ctx, record } = makeFakeCtx();
-  plugin.apply(
-    ctx,
-    { gates: { root } },
-    { runGate: async () => ({ code: 1, stdout: 'junk', stderr: 'python3: not found', error: null, aborted: false }) }
-  );
-  try {
-    const handle = gateOf(record);
-    assert.deepEqual(await handle.run(bashExec('git push origin main')), { kind: 'allow' });
-    assert.ok(record.logs.some((l) => l.level === 'warn' && /gave no verdict/.test(l.text)));
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('SEAM 1 can be configured to fail CLOSED on an anomalous gate', async () => {
-  const root = tempCheckout();
-  const { ctx, record } = makeFakeCtx();
-  plugin.apply(
-    ctx,
-    { gates: { root, onGateError: 'deny' } },
-    { runGate: async () => ({ code: null, stdout: '', stderr: '', error: 'gate timed out after 15000ms', aborted: false }) }
-  );
-  try {
-    const decision = await gateOf(record).run(bashExec('git push origin main'));
-    assert.equal(decision.kind, 'deny');
-    assert.match(decision.reason, /gate timed out after 15000ms/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('SEAM 1 never breaks dispatch when a gate runner throws', async () => {
-  const root = tempCheckout();
-  const { ctx, record } = makeFakeCtx();
-  plugin.apply(ctx, { gates: { root } }, {
-    runGate: async () => {
-      throw new Error('spawn EACCES');
+test('SEAM 1 holds a command its gate gave no verdict on, and says why', async () => {
+  const silent = { code: null, stdout: '', stderr: '', error: null, aborted: false };
+  for (const [runGate, why] of [
+    [async () => ({ ...silent, code: 1, stderr: 'python3: not found' }), /gave no verdict .*python3: not found/],
+    [async () => ({ ...silent, error: 'gate timed out after 600000ms' }), /gave no verdict .*gate timed out/],
+    [async () => { throw new Error('spawn EACCES'); }, /git gate errored \(spawn EACCES\)/]
+  ]) {
+    const root = tempCheckout();
+    const { ctx, record } = makeFakeCtx();
+    plugin.apply(ctx, { gates: { root } }, { runGate });
+    try {
+      const handle = gateOf(record);
+      const decision = await handle.run(bashExec('git push origin main'));
+      assert.equal(decision.kind, 'deny');
+      assert.match(decision.reason, why);
+      assert.equal(handle.nextCalls(), 0, 'the command is not delegated');
+      assert.ok(record.logs.some((l) => l.level === 'warn' && why.test(l.text)));
+      assert.deepEqual(await handle.run(bashExec('ls')), { kind: 'allow' }, 'a command no gate judges still runs');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
-  });
+  }
+});
+
+test('SEAM 1 passes on a later listener\'s own error, once, and never as a gate failure', async () => {
+  const root = tempCheckout();
+  const { ctx, record } = makeFakeCtx();
+  plugin.apply(ctx, { gates: { root } }, { runGate: fakeGate([{ code: 0, stdout: '', stderr: '', error: null, aborted: false }]).runGate });
+  let calls = 0;
+  const later = async () => {
+    calls += 1;
+    throw new Error('a later listener failed');
+  };
   try {
-    const handle = gateOf(record);
-    assert.deepEqual(await handle.run(bashExec('git commit -m x')), { kind: 'allow' });
-    assert.equal(handle.nextCalls(), 1);
-    assert.ok(record.logs.some((l) => l.level === 'warn' && /git gate errored/.test(l.text)));
+    const { handler } = record.listeners.find((l) => l.event === 'tools/pre-execute');
+    await assert.rejects(async () => handler(bashExec('git push origin main'), later), /a later listener failed/);
+    assert.equal(calls, 1);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

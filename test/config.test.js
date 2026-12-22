@@ -21,12 +21,11 @@ test('normalizeConfig accepts null, arrays, scalars and empty objects', () => {
 test('normalizeConfig keeps a well-formed override and defaults the rest', () => {
   const config = normalizeConfig({
     projectRoot: '/umbrella',
-    gates: { enabled: false, onGateError: 'deny', timeoutMs: 2500 },
+    gates: { enabled: false, timeoutMs: 2500 },
     soul: { order: -500, maxBytes: 1024 }
   });
   assert.equal(config.projectRoot, '/umbrella');
   assert.equal(config.gates.enabled, false);
-  assert.equal(config.gates.onGateError, 'deny');
   assert.equal(config.gates.timeoutMs, 2500);
   assert.equal(config.gates.root, '');
   assert.equal(config.soul.order, -500);
@@ -37,7 +36,7 @@ test('normalizeConfig keeps a well-formed override and defaults the rest', () =>
 test('normalizeConfig replaces a wrong-typed value with its default instead of throwing', () => {
   const config = normalizeConfig({
     projectRoot: 42,
-    gates: { enabled: 'yes', root: null, timeoutMs: -1, onGateError: 'explode' },
+    gates: { enabled: 'yes', root: null, timeoutMs: -1 },
     soul: { enabled: 0, path: [], order: 'first', maxBytes: 'lots' }
   });
   assert.equal(config.projectRoot, DEFAULT_CONFIG.projectRoot);
@@ -45,7 +44,6 @@ test('normalizeConfig replaces a wrong-typed value with its default instead of t
   assert.equal(config.gates.timeoutMs, -1);
   assert.equal(config.gates.enabled, DEFAULT_CONFIG.gates.enabled);
   assert.equal(config.gates.root, DEFAULT_CONFIG.gates.root);
-  assert.equal(config.gates.onGateError, 'allow');
   assert.equal(config.soul.enabled, DEFAULT_CONFIG.soul.enabled);
   assert.equal(config.soul.path, DEFAULT_CONFIG.soul.path);
   assert.equal(config.soul.order, null);
@@ -53,10 +51,10 @@ test('normalizeConfig replaces a wrong-typed value with its default instead of t
 });
 
 test('normalizeConfig drops unknown keys so a typo cannot masquerade as a knob', () => {
-  const config = normalizeConfig({ gates: { onGateErr: 'deny', enable: false } });
-  assert.equal(config.gates.onGateError, 'allow');
+  const config = normalizeConfig({ gates: { timeoutMS: 1, enable: false } });
+  assert.equal(config.gates.timeoutMs, DEFAULT_CONFIG.gates.timeoutMs);
   assert.equal(config.gates.enabled, true);
-  assert.equal('onGateErr' in config.gates, false);
+  assert.equal('timeoutMS' in config.gates, false);
   assert.equal('enable' in config.gates, false);
   assert.equal('watch' in normalizeConfig({ watch: { enabled: true } }), false);
 });
@@ -86,4 +84,12 @@ test('resolveProjectRoot skips blanks and nulls, and returns null when nothing i
   assert.equal(resolveProjectRoot({ explicitRoot: '  ', sessionRoot: null, envDir: null, cwd: null }), null);
   assert.equal(resolveProjectRoot(), null);
   assert.equal(resolveProjectRoot({ sessionRoot: 12, envDir: {}, cwd: [] }), null);
+});
+
+test('the default gate deadline is longer than the one the gate scripts set themselves', () => {
+  assert.ok(DEFAULT_CONFIG.gates.timeoutMs > 570_000);
+});
+
+test('what a gate without a verdict does is not a setting', () => {
+  assert.equal('onGateError' in normalizeConfig({ gates: { onGateError: 'allow' } }).gates, false);
 });
