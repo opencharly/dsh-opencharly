@@ -52,13 +52,12 @@ function makeCtx({ agent = {}, goal, withAgents = true, withGoals = true } = {})
   return { ctx, record };
 }
 
-/** Apply the plugin with the other three seams disabled, then hand back the rearm listener. */
+/** Apply the plugin with the other two seams disabled, then hand back the rearm listener. */
 function rearmListener(options) {
   const { ctx, record } = makeCtx(options);
   plugin.apply(ctx, {
     gates: { enabled: false },
-    soul: { enabled: false },
-    watch: { enabled: false }
+    soul: { enabled: false }
   });
   const listener = record.listeners.find((l) => l.event === 'session/event');
   assert.ok(listener, 'the plugin registered a session/event listener');
@@ -128,6 +127,6 @@ test('rearm: absent agents/goals services are tolerated, never thrown on', () =>
 
 test('rearm: the seam is off by config and registers no session/event listener', () => {
   const { ctx, record } = makeCtx({ goal: { phase: 'active', revision: 1 } });
-  plugin.apply(ctx, { rearm: { enabled: false }, gates: { enabled: false }, soul: { enabled: false }, watch: { enabled: false } });
+  plugin.apply(ctx, { rearm: { enabled: false }, gates: { enabled: false }, soul: { enabled: false } });
   assert.equal(record.listeners.filter((l) => l.event === 'session/event').length, 0);
 });
