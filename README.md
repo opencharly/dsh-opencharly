@@ -196,7 +196,7 @@ cwd → `$CLAUDE_PROJECT_DIR` → the process cwd**. The session's cwd comes fro
 - **A gate script that is there and gives no verdict holds the command.** A spawn failure, a
   timeout, an exit code that is neither the allow `0` nor the block `2`, and an error in the
   seam itself each deny the call with the reason. Commits and pushes have a script each, so a
-  broken push gate refuses pushes and nothing else. The way out is to fix the script; run it by
+  broken push gate refuses only the commands that push. The way out is to fix the script; run it by
   hand on `{"tool_input":{"command":"git push"}}` to see what it says.
 - **`gates.timeoutMs` is longer than the 570 s the gate scripts give themselves**, after which
   they block. So a slow check ends with the script's own verdict; a shorter value refuses the
@@ -212,21 +212,16 @@ cwd → `$CLAUDE_PROJECT_DIR` → the process cwd**. The session's cwd comes fro
 
 What this plugin does **not** do, and what has **not** been proven live:
 
-- **The plugin has been COMPOSED into a real DSH profile, but never driven end to end.**
-  `dsh --profile web --dump-config` against an **isolated `$DSH_HOME` copy** (the live
-  profile untouched) resolves the bundle and applies its `cordis.patch.yml`, emitting the
-  row `- id: dsh-opencharly / name: dsh-opencharly / config: {gates, soul, rearm}`. So the
-  package, the manifest and the row composition are proven LIVE. What is not yet proven is
-  a session exercising the seams at runtime.
+- **The goal re-arm has not been watched in a live session.** The other two seams have: in
+  `dsh headless` runs with this plugin loaded, a `git push` whose gate gave no verdict was
+  refused and one its gate allowed went through, and the umbrella's `.dsh/README.md` records
+  its own gate scripts and its `SOUL.md` at work.
 - **The gate runner IS executed by the suite** (`test/runner.test.js`):
   `runGateScript` runs real fixture scripts for allow (exit 0), block (exit 2 with the
   reason on stderr), an anomalous exit, a missing script, a timeout and an abort,
   asserting the `{"tool_input":{"command":...}}` stdin payload. The WIRING
   tests inject a runner so that registration is isolated from execution — both layers are
   covered, but neither proves a live session's own behaviour.
-- **A live block has never been observed.** Nobody has watched this plugin turn a
-  `git push --force` into a `deny`. The scripts' own block behaviour is proven by the
-  repo's `gate_test.py`, not by this suite.
 - **No schemastery `Config` export.** This package ships no runtime dependencies, so the
   row's `config:` is not schema-validated. `lib/config.js` defaults and type-checks by
   hand instead, and drops unknown keys.
