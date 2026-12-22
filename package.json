@@ -1,7 +1,7 @@
 {
   "name": "dsh-opencharly",
   "version": "0.1.0",
-  "description": "OpenCharly's native DeepSeek Harness plugin: delegate git commits and pushes to the repo's existing gate scripts, inject SOUL.md into the system prompt, and auto-arm the org's GitHub watcher at session start.",
+  "description": "OpenCharly's native DeepSeek Harness plugin: delegate git commits and pushes to the repo's existing gate scripts, inject SOUL.md into the system prompt, and re-arm an active goal on the human turn.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

@@ -3,9 +3,8 @@
  *
  * Seams: a `tools/pre-execute` git gate that delegates to the repository's own
  * `.claude/hooks/{pre-commit,pre-push}-gate.sh`; a `systemPrompt` section carrying the
- * project-root `SOUL.md` identity; and a `session/created` listener that arms the
- * umbrella's `node scripts/gh/cli.ts watch` from `.dsh/watch.items` as a background job,
- * re-arming after each wake and retiring an item whose state event fired.
+ * project-root `SOUL.md` identity; and a `session/event` listener that re-arms an active
+ * goal on the human turn.
  *
  * @module dsh-opencharly
  */
@@ -16,8 +15,8 @@ import type { Context } from '@deepseek-ai/cordis';
 export declare const name = 'dsh-opencharly';
 
 /**
- * Required cordis services: `tools`, `sessions`, `systemPrompt`. The optional `jobs`
- * service is resolved lazily through `ctx.reflect.get('jobs', false)`.
+ * Required cordis services: `tools`, `sessions`, `systemPrompt`. The optional `agents`
+ * and `goals` services are resolved lazily through `ctx.reflect.get(name, false)`.
  */
 export declare const inject: string[];
 
@@ -45,18 +44,10 @@ export interface OpenCharlyConfig {
     umbrellaMarker?: string;
     warnOnMissing?: boolean;
   };
-  watch?: {
+  rearm?: {
     enabled?: boolean;
-    root?: string;
-    itemsPath?: string;
-    scriptPath?: string;
-    events?: string;
-    intervalSec?: number;
-    stallMin?: number;
-    workflow?: string;
-    timeoutSec?: number;
-    skipSubagents?: boolean;
-    jobKind?: string;
+    /** The only goal phase the seam re-arms. Default `'active'`. */
+    phase?: string;
   };
 }
 
@@ -65,17 +56,13 @@ export interface NormalizedConfig {
   projectRoot: string;
   gates: Required<NonNullable<OpenCharlyConfig['gates']>>;
   soul: Required<NonNullable<OpenCharlyConfig['soul']>>;
-  watch: Required<NonNullable<OpenCharlyConfig['watch']>>;
+  rearm: Required<NonNullable<OpenCharlyConfig['rearm']>>;
 }
 
 /** Injectable side-effecting seams, so tests never spawn a process. */
 export interface OpenCharlyDeps {
   /** Runs one gate script; defaults to {@link runGateScript}. */
   runGate?: GateRunner;
-  /** Produces the watcher job; defaults to {@link spawnWatcherProcess}. */
-  spawnWatcher?: WatcherProducer;
-  /** Resolves the engine's `STATE_EVENTS` for a root; defaults to {@link loadEngineStateEvents}. */
-  loadStateEvents?: (root: string) => Promise<ReadonlySet<string>>;
 }
 
 /**
@@ -166,50 +153,6 @@ export interface GateResolution {
 /** Resolve the gate scripts for this session, and the reason for any skip. */
 export declare function resolveGateScripts(options?: GateResolutionOptions): GateResolution;
 
-/** The org's GitHub watch list, relative to the project root. */
-export declare const WATCH_ITEMS_RELATIVE = '.dsh/watch.items';
-
-/** The org's ONE watcher CLI, relative to the project root. */
-export declare const DEFAULT_WATCH_SCRIPT = 'scripts/gh/cli.ts';
-
-/** The watcher engine whose `STATE_EVENTS` decides which wakes retire an item. */
-export declare const ENGINE_RELATIVE = 'scripts/gh/lib/watch.ts';
-
-/** The CLI's key for an item (`owner/repo#num`), or `null` when it is not well-formed. */
-export declare function itemKey(raw: unknown): string | null;
-
-/** Normalize one `watch.items` line, or `null` when it is not a well-formed item. */
-export declare function normalizeWatchItem(raw: unknown): string | null;
-
-/** Split a `watch.items` file into its items; blank lines and `#` comments ignored. */
-export declare function parseWatchItems(text: unknown): string[];
-
-/** Options for {@link buildWatcherArgv}. */
-export interface WatcherArgvOptions {
-  scriptPath?: string;
-  events?: string;
-  intervalSec?: number;
-  stallMin?: number;
-  workflow?: string;
-  timeoutSec?: number;
-  /** A RE-arm: add `--no-arm-wake`, so a verdict already reported does not wake again. */
-  noArmWake?: boolean;
-}
-
-/** The exact CLI argument vector (`<cli> watch [flags] <item>…`); `[]` when there is nothing to watch. */
-export declare function buildWatcherArgv(items: unknown, opts?: WatcherArgvOptions): string[];
-
-/** What to watch after a run ends: the items to re-arm (empty = stop), the item retired, and why. */
-export declare function decideRearm(input: {
-  items: string[];
-  code: number | null | undefined;
-  line: string | undefined;
-  stateEvents: ReadonlySet<string>;
-}): { rearm: string[]; retired: string | null; reason: string };
-
-/** Import the engine's `STATE_EVENTS` from `<root>/scripts/gh/lib/watch.ts`. */
-export declare function loadEngineStateEvents(root: string): Promise<ReadonlySet<string>>;
-
 /** The header every harness's SOUL block carries. */
 export declare const SOUL_HEADER = '## Who you are — SOUL.md';
 
@@ -246,29 +189,3 @@ export declare function runGateScript(
   payload: { tool_input: { command: string } },
   options?: { timeoutMs?: number; signal?: AbortSignal }
 ): Promise<GateOutcome>;
-
-/** The producer face a watcher job appends through. */
-export interface JobHandleLike {
-  readonly id: string;
-  append(text: string, options?: { channel?: 'stdout' | 'stderr' | 'log'; gapBefore?: true }): void;
-  updateProgress(line: string): void;
-}
-
-/** The `JobHooks` shape `JobSpec.run` must return. */
-export interface WatcherJobHooks {
-  cancel(reason?: string): void;
-  /** `code` (143 for a signal) and `line` (the last stdout line — the wake) decide the re-arm. */
-  done: Promise<{ status: 'completed' | 'killed' | 'failed'; detail?: string; result?: string; code?: number | null; line?: string }>;
-}
-
-/** Spawns the watcher and returns its job hooks. */
-export type WatcherProducer = (
-  argv: string[],
-  options: { cwd: string; job: JobHandleLike }
-) => WatcherJobHooks;
-
-/** Spawn the watcher CLI (with this process's node) as a job producer; its exit settles the job and wakes the session. */
-export declare function spawnWatcherProcess(
-  argv: string[],
-  options: { cwd: string; job: JobHandleLike }
-): WatcherJobHooks;
