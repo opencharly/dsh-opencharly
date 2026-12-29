@@ -102,9 +102,11 @@ test('a script that cannot run holds a command, and never a turn', () => {
   for (const payload of [bash('git push', root), bash('git push', root, { workdir: 'no-such-dir' })]) {
     const gate = hook('pre-push-gate.sh', payload);
     assert.equal(gate.status, 2);
-    assert.match(gate.stderr, /pre-push-gate\.sh could not run/);
+    assert.match(gate.stderr, /pre-push-gate\.sh could not judge/);
   }
   assert.equal(hook('stop-gate.sh', { cwd: join(root, 'gone'), session_id: 'x' }).status, 1);
+  writeFileSync(join(root, '.claude/hooks/stop-gate.sh'), 'kill -9 $$\n');
+  assert.equal(hook('stop-gate.sh', { cwd: root, session_id: 'x' }).status, 1);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -126,5 +128,20 @@ test('stop: any session id makes a usable marker, and one that cannot be written
   assert.match(result.stderr, /cannot remember this Stop block/);
   rmSync(marker, { recursive: true, force: true });
   rmSync(join(tmpdir(), `dsh-opencharly-stop-${id.replace(/[^\w-]/g, '')}`), { force: true });
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('a gate that ends with neither verdict, or a wrapper error, holds the command', () => {
+  for (const code of [1, 3, 127]) {
+    const root = fixture({ 'pre-push-gate.sh': `echo broken >&2; exit ${code}`, 'session-start.sh': `exit ${code}` });
+    const gate = hook('pre-push-gate.sh', bash('git push', root));
+    assert.equal(gate.status, 2);
+    assert.match(gate.stderr, new RegExp(`broken\\n.*could not judge: exit ${code}`));
+    assert.equal(hook('session-start.sh', { cwd: root }).status, code);
+    rmSync(root, { recursive: true, force: true });
+  }
+  const root = fixture({});
+  assert.equal(hook('pre-push-gate.sh', bash('git push', root, { workdir: 5 })).status, 2);
+  assert.equal(hook('stop-gate.sh', { cwd: root, tool_input: { workdir: 5 } }).status, 1);
   rmSync(root, { recursive: true, force: true });
 });

@@ -88,7 +88,7 @@ The package also raises dsh's goal round budget to 1500 (`cordis.patch.yml`).
 ## Limits
 
 - A hook that cannot start (no `node` on the shell's `PATH`) lets the command run: that is the
-  bridge's behaviour. A gate script that fails or times out holds its command.
+  bridge's behaviour. A gate that ends with any code but 0 or 2, or does not run, holds its command; the gate scripts end at their own deadline, under the hook's 600 s.
 - `terminal_*` tools, where a preset enables them, are not gated.
 - The bridge has no `SessionEnd`.
 - The gates are a discipline backstop, not a security boundary; branch protection and the

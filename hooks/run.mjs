@@ -10,8 +10,12 @@ import { join, resolve } from 'node:path';
 
 import { umbrellaRoot } from '../lib/root.js';
 
+const script = process.argv[2];
+const stop = script === 'stop-gate.sh';
+// The commit and push gates: their only verdicts are exit 0 (allow) and exit 2 (hold).
+const gate = script.endsWith('-gate.sh') && !stop;
+
 function main() {
-  const script = process.argv[2];
   const payload = JSON.parse(readFileSync(0, 'utf8'));
   // A bash call's `workdir` is where its command runs; the gates read that from `cwd`.
   const workdir = payload.tool_input?.workdir;
@@ -23,22 +27,21 @@ function main() {
   // The bridge always sends `stop_hook_active: false`, so a gate that blocks would block for
   // ever. Remember the block: the next Stop of this session says it is already continuing.
   const marker = join(tmpdir(), `dsh-opencharly-stop-${session.replace(/[^\w-]/g, '')}`);
-  const stop = script === 'stop-gate.sh';
   if (stop && existsSync(marker)) payload.stop_hook_active = true;
 
-  const gate = script.endsWith('-gate.sh') && !stop;
   const result = spawnSync('bash', [join(root, '.claude/hooks', script)], {
     input: `${JSON.stringify(payload)}\n`,
     cwd: payload.cwd,
     env: { ...process.env, CLAUDE_PROJECT_DIR: root, DSH_SESSION_ID: session },
     encoding: 'utf8'
   });
-  // A gate that could not be run has judged nothing, so it holds the command.
-  if (result.error || result.status === null) {
-    process.stderr.write(`dsh-opencharly: ${script} could not run: ${result.error?.message ?? result.signal}\n`);
+  process.stderr.write(result.stderr ?? '');
+  // A gate that did not run, or ended with neither verdict, has judged nothing: hold the command.
+  if (result.status === null || (gate && result.status !== 0 && result.status !== 2)) {
+    const why = result.error?.message ?? result.signal ?? `exit ${result.status}`;
+    process.stderr.write(`dsh-opencharly: ${script} could not judge: ${why}\n`);
     return gate ? 2 : 1;
   }
-  process.stderr.write(result.stderr);
   // The bridge reads SessionStart context from JSON only; plain output is dropped.
   if (script === 'session-start.sh' && result.stdout.trim()) {
     process.stdout.write(JSON.stringify({
@@ -63,4 +66,10 @@ function main() {
   return result.status;
 }
 
-process.exitCode = main();
+// An error here would exit 1, which the bridge does not treat as a hold.
+try {
+  process.exitCode = main();
+} catch (error) {
+  process.stderr.write(`dsh-opencharly: ${script} could not judge: ${error.message}\n`);
+  process.exitCode = gate ? 2 : 1;
+}
