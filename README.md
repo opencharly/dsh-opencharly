@@ -1,262 +1,107 @@
 # dsh-opencharly
 
-OpenCharly's native **DeepSeek Harness** plugin — the git gates, the `SOUL.md`
-identity, and the goal re-arm that a DSH session cannot wire from repository config
-alone.
-
-A DSH plugin is a host-profile *dependency*, not a repo file: [`AGENTS.md`](../AGENTS.md)
-Part II rule 5 keeps harness config at the umbrella root, while a plugin is installed
-into `$DSH_HOME` and pinned by commit from this repository — exactly as
-`@perrylink/dsh-github`, `dsh-git-worktree` and `dsh-workspace-enhancement` are pinned
-today in `~/.dsh/profiles/web/package.json`. That is the gap this plugin fills: the
-other harnesses of the org get their identity and their gates through files the umbrella
-owns, and DSH could not, because it has no repository-level extension point at all.
+OpenCharly's native **DeepSeek Harness** plugin: the git gates, the session controls, the `SOUL.md`
+identity and the goal re-arm that a dsh session cannot get from repository files alone. A dsh plugin
+is a dependency of the host's profile, so it is installed there, from this repository.
 
 ## Install
 
 ```sh
-dsh plugin --profile web add "github:opencharly/dsh-opencharly#<commit>"
+dsh plugin --profile web add "github:opencharly/dsh-opencharly#<tag>"
+dsh plugin --profile headless add "github:opencharly/dsh-opencharly#<tag>"
 ```
 
-`dsh plugin` forwards its arguments to `pnpm` in the profile directory
-(`@deepseek-ai/dsh/lib/bin.js:115-122`), so the `<commit>` is any immutable ref of this
-repository. Then add the bundle row to the profile's `dsh.profile.bundles` list —
-`dsh-opencharly` — and restart the profile. Pin a **merged** commit, never a branch:
-the plugin runs the gate scripts of the session's checkout, and a branch pin makes the
-pairing undecidable.
+`dsh plugin` forwards to `pnpm` in the profile directory and adds the bundle to the profile. Restart
+the profile afterwards. Pin a release tag, never a branch: the plugin runs the hook scripts of the
+session's checkout, and a branch pin makes the pairing undecidable. It needs dsh 0.4.1-alpha.1,
+whose hooks bridge it depends on.
 
-## What it does — three seams
+## What it does
 
-| Seam | DSH API | What it delegates to |
+| Seam | dsh API | What it delegates to |
 |---|---|---|
-| **Git gates** | `tools/pre-execute` waterfall listener | `.claude/hooks/pre-commit-gate.sh`, `.claude/hooks/pre-push-gate.sh` in the **session's own checkout** |
-| **SOUL injection** | `ctx.systemPrompt.section({ name, order, text, interpolate })` | `<project root>/SOUL.md`, re-read at every prompt assembly |
-| **Goal re-arm** | `session/event` listener + `ctx.goals.resume(agent, revision)` | the `goals` service, on the **human turn** only (`user/message`) |
+| **Git gates** | `@deepseek-ai/dsh-hooks-claude-code`, `PreToolUse` on `bash` | the checkout's `.claude/hooks/pre-commit-gate.sh` and `pre-push-gate.sh` |
+| **Session controls** | the same bridge, `SessionStart` and `Stop` | the checkout's `session-start.sh` and `stop-gate.sh` |
+| **SOUL** | `ctx.systemPrompt.section` | the checkout's `SOUL.md`, read at every prompt |
+| **Goal re-arm** | `session/event` and `goals.resume` | the `goals` service, on the human's message |
 
-### 1. Git gates
+### Hooks
 
-A `git commit` or `git push` tool call is recognized and handed to the repository's
-**existing** gate scripts. That is all this seam does.
+There is no switch for the gates: removing the plugin from the profile turns them off.
+`hooks/hooks.json` is the whole wiring, and `hooks/run.mjs` runs each script. The scripts decide
+everything; no gate policy lives here. The wrapper does only what differs between dsh and the
+harness the scripts were written for:
 
-The contract is the upstream `PreToolUse` one — the scripts read
-`{"tool_input":{"command":"<the shell command>"}}` on **stdin**, exit **2** to BLOCK with
-the reason on **stderr**, and exit 0 to allow. (`dsh-hooks-claude-code/lib/index.js:367-373`
-builds exactly that `tool_input` payload for the same scripts; `:248-262` runs the hook
-with it.) The scripts decide force-push, `--no-verify`, `core.hooksPath`, direct-to-`main`,
-lint cleanliness and everything else.
+- **Which checkout.** The session's (or the call's) working directory, or the nearest one above
+  it, that holds `.claude/hooks/pre-push-gate.sh`. Outside a checkout every hook is silent.
+- **`workdir`.** A `bash` call's `workdir` is passed to the gates as `cwd`.
+- **Session id.** It sets `DSH_SESSION_ID`, because dsh's shell does not pass it to hooks.
+- **Start context.** The bridge reads SessionStart context from JSON only, so the script's output is
+  wrapped.
+- **Stop.** The bridge has no loop guard and always sends `stop_hook_active: false`. After one block
+  the next Stop of that session says the session is continuing.
 
-**Why delegation and not a second implementation.** The gate scripts already exist and
-are already the org's one answer for "is this git command landable". A plugin that
-re-decided force-push would be a *second* policy implementation, and two policy
-implementations that agree today are two that disagree the first time one is edited.
-`AGENTS.md` R3 forbids that outright, and the gate scripts say the same thing about
-themselves in `.claude/hooks/gitcmd.py:1-17`. So this plugin owns exactly two things the
-scripts cannot: *noticing* the tool call (they only see it once a harness runs them),
-and *carrying* the verdict back into DSH's pre-dispatch decision. Both are DSH-specific
-and neither is policy.
+The matcher is `bash`, lower case. The umbrella's `.claude/settings.json` matches `Bash`, which
+never matches a dsh tool, so it cannot be used as the bridge's config.
 
-The parser in `lib/gates.js` is a faithful port of `.claude/hooks/gitcmd.py` — same
-`shlex`-style tokenizer with punctuation splitting, same shell-keyword and
-`NAME=value` skipping, same `git`-global-option handling, and the same **fail-closed**
-predicate when a command cannot be tokenized at all. It is a **discipline backstop, not
-a security boundary**: it does not try to defeat deliberate obfuscation, exactly as the
-Python original states. GitHub branch protection and the fresh `pr-validator` are the
-authority.
+### SOUL
 
-### 2. SOUL injection
+The section is read from the checkout of the session the prompt is assembled for, so one dsh process
+serving several projects gives each its own. `SOUL.md` is contributed literally
+(`interpolate: false`). A checkout without it gets a visible warning in its place; a directory
+outside an umbrella checkout gets nothing.
 
-`SOUL.md` is the org's one identity document and sits beside the harness binding with no
-harness-specific copy. This seam reads the project-root `SOUL.md` and contributes it as
-one system-prompt section:
+### Goal re-arm
 
-```
-## Who you are — SOUL.md
+dsh disarms a goal in every new agent, so a resumed process does not continue work no human
+re-authorized. This seam keeps that: it re-arms an `active` goal only on a message whose source is
+`user`; hook output, goal rounds and runtime notes carry other sources. A paused or blocked goal
+stays stopped.
 
-<the file>
-```
-
-The section's `text` is a **provider**, re-evaluated at every assembly, so editing
-`SOUL.md` takes effect on the next request without a restart. `interpolate: false`
-preserves the identity literally — `renderPrompt` interpolates `{{…}}` in a section
-unless told not to (`dsh-system-prompt/lib/index.js:113-115`), and an identity document
-is not a template.
-
-When `SOUL.md` is **absent**, the section carries a visible content-loss warning rather
-than an empty string, because a session that silently runs without the charly identity
-is indistinguishable from one that has it.
-
-The seam refuses to inject outside an OpenCharly umbrella checkout (the default
-`requireUmbrellaMarker`, keyed on `.claude/hooks/pre-push-gate.sh`) — the same repo guard
-the reasonix arm uses. One DSH profile serves every project on the machine, and the
-charly identity does not belong in an unrelated one.
-
-> **Not the mechanism used here, but worth knowing:** DSH also has an instruction-file
-> path — `@deepseek-ai/dsh-agent-instructions` takes `instructionFileCandidates` plus a
-> **required** `maxBytes`, and a non-`insert` id-targeted bundle patch replaces a row's
-> `config` **wholesale** (`dsh-agent-instructions/lib/index.js:25-32`). That would inject
-> `SOUL.md` as *workspace instructions* alongside `AGENTS.md`, which is a different thing
-> from the deployment persona slot, and it needs a whole-row config replacement to add a
-> candidate. This plugin contributes the identity as its own section instead, which is
-> also what keeps the section's name (`charly:soul`) addressable for a later override.
-
-### 3. Goal re-arm on the human turn
-
-DSH disarms a goal on every `agent/created` (`dsh-goal/lib/index.js:594-596`), and that is a
-safety property rather than a nuisance: `agent/created` fires for a fresh **post-resume
-process** too, so re-arming there would let a stale goal silently continue work no human
-re-authorized. The cost was a magic word — a human had to say "resume" before a long-running
-goal counted again.
-
-This seam keys on the **human turn** instead. `session/event` carries the session's event
-stream, and `user/message` is the only user-shaped event in it, so a post-resume process
-emits none: a resumed process stays disarmed while a human turn re-arms. The safety
-distinction survives and the magic word goes away.
-
-| Step | Call | Why |
-|---|---|---|
-| read the agent | `ctx.reflect.get('agents', false).get(session.id)` | the session→agent seam |
-| read the goal | `ctx.reflect.get('goals', false).get(agent)` | `undefined` when no goal is current |
-| decide | `goal.phase === 'active'` | **`active` only** — see below |
-| arm | `goals.resume(agent, goal.revision)` | the service's own documented transition |
-
-**Why `resume` and not a phase write.** `resume` commits the activation edge `"armed"`
-through the same guard the CLI uses (`dsh-goal/lib/index.js:686-698`), so this seam cannot
-invent a state the rest of the system does not understand. That guard permits an
-already-`active` goal — which is exactly the case here (phase `active`, activation
-`disarmed`) — and it also permits `paused` and `blocked`, which this seam deliberately
-**does not** re-arm: a human who paused or blocked a goal must not have it restarted by
-their next sentence. Those phases get one line saying so, not a silent nothing.
-
-Both services are read lazily, through `ctx.reflect.get(name, false)`: injecting `agents`/`goals` would make a profile without
-`@deepseek-ai/dsh-goal` lose the git gates and the SOUL, which need nothing from them. A
-profile without the goal registry simply gets no re-arm.
-
-## What it leaves to the session: the watcher
-
-The plugin arms no GitHub watcher. A session arms its own, as a DSH background job, when
-`/charly-internals:coordination` (a skill of the umbrella) says so; a session that just
-started owns nothing to watch. DSH wakes the session when a background job it started ends,
-so the end of the watcher's run is the wake.
+A one-shot `dsh headless --session-id` run on a session with an active goal re-arms it too, then
+exits while the goal's next round is starting, with exit code 1.
 
 ## Configuration
 
-The row's `config:` block. **Every key is optional, and the whole row is replaced, never
-deep-merged** — overriding one key means restating the block. Defaults live in
-[`lib/config.js`](lib/config.js) (`DEFAULT_CONFIG`) and are applied by the plugin's own
-defensive reader; a wrong-typed value falls back to its default rather than throwing.
+Every key is optional, and the row's `config:` is replaced whole, never merged. The hooks have no
+setting; `lib/config.js` holds the defaults.
 
 ```yaml
-- insert:
-    - id: dsh-opencharly
-      name: dsh-opencharly
-      config:
-        projectRoot: ''            # root the seams resolve against; '' = per session
-
-        gates:
-          enabled: true
-          root: ''                 # dir holding .claude/hooks/*-gate.sh
-          commitScript: ''         # explicit absolute path; overrides root
-          pushScript: ''
-          timeoutMs: 600000        # longer than the gate scripts' own 570 s deadline
-
-        soul:
-          enabled: true
-          path: SOUL.md            # relative to the project root
-          sectionName: charly:soul
-          orderName: DEPLOYMENT_PERSONA_PREFIX
-          order: null              # a raw number overrides orderName
-          maxBytes: 0              # 0 = no cap
-          requireUmbrellaMarker: true
-          umbrellaMarker: .claude/hooks/pre-push-gate.sh
-          warnOnMissing: true
-
-        rearm:
-          enabled: true             # re-arm an ACTIVE goal on the human turn
-          phase: active             # the ONLY phase it re-arms; see seam 3
+- id: dsh-opencharly
+  config:
+    soul:
+      enabled: true
+      path: SOUL.md
+      sectionName: charly:soul
+      orderName: DEPLOYMENT_PERSONA_PREFIX
+      order: null
+      maxBytes: 0
+      requireUmbrellaMarker: true
+      warnOnMissing: true
+    rearm:
+      enabled: true
+      phase: active
 ```
 
-### Project-root resolution
-
-One rule, used by the gates and the SOUL, in this order: **explicit config → the session's own
-cwd → `$CLAUDE_PROJECT_DIR` → the process cwd**. The session's cwd comes from
-`session.header.cwd`, captured on `session/created` and, at tool-call time, from
-`ctx.sessions.get(exec.agent.sessionId).header.cwd`.
-
-## Security and fail-closed behaviour
-
-- **No answerer fails closed — but this plugin never asks.** The `ask` decision runs only
-  when an approval service returns `allowed-once`, and "missing approval support turns
-  `ask` into denial" (`dsh-tools/lib/types/index.d.ts:36-46`). This seam therefore returns
-  exactly two things: `next()` (allow) or `{ kind: 'deny', reason }`. It never emits `ask`,
-  so installing it cannot silently start prompting, and it cannot be defeated by a
-  deployment that answers no questions.
-- **A gate script that is not there is a visible skip.** `resolveGateScripts` reports which of
-  the two is missing and why, the seam logs one line per distinct reason, and the call
-  delegates: a checkout without the scripts is not one these gates belong to.
-- **A gate script that is there and gives no verdict holds the command.** A spawn failure, a
-  timeout, an exit code that is neither the allow `0` nor the block `2`, and an error in the
-  seam itself each deny the call with the reason. Commits and pushes have a script each, so a
-  broken push gate refuses only the commands that push. The way out is to fix the script; run it by
-  hand on `{"tool_input":{"command":"git push"}}` to see what it says.
-- **`gates.timeoutMs` is longer than the 570 s the gate scripts give themselves**, after which
-  they block. So a slow check ends with the script's own verdict; a shorter value refuses the
-  command when it runs out.
-- **`gates.enabled: false` turns the seam off**, for a profile that serves no umbrella checkout.
-  It is not a way past a broken gate.
-- **Anomalies are never silent.** A gate that spawns but errors, a `SOUL.md` that is
-  absent, a checkout that is not an umbrella: each leaves a log line saying so.
-- **The plugin never touches credentials, the network, or `git`/`gh` itself.** The only
-  child processes it runs are the repo's own gate scripts.
+The package also raises dsh's goal round budget to 1500 (`cordis.patch.yml`).
 
 ## Limits
 
-What this plugin does **not** do, and what has **not** been proven live:
-
-- **The goal re-arm has not been watched in a live session.** The other two seams have: in
-  `dsh headless` runs with this plugin loaded, a `git push` whose gate gave no verdict was
-  refused and one its gate allowed went through, and the umbrella's `.dsh/README.md` records
-  its own gate scripts and its `SOUL.md` at work.
-- **The gate runner IS executed by the suite** (`test/runner.test.js`):
-  `runGateScript` runs real fixture scripts for allow (exit 0), block (exit 2 with the
-  reason on stderr), an anomalous exit, a missing script, a timeout and an abort,
-  asserting the `{"tool_input":{"command":...}}` stdin payload. The WIRING
-  tests inject a runner so that registration is isolated from execution — both layers are
-  covered, but neither proves a live session's own behaviour.
-- **No schemastery `Config` export.** This package ships no runtime dependencies, so the
-  row's `config:` is not schema-validated. `lib/config.js` defaults and type-checks by
-  hand instead, and drops unknown keys.
-- **Obfuscation is out of scope.** `bash -c 'git push'` and runtime-assembled commands
-  are not detected — the same limit the gate scripts' own parser states, and the same
-  reason the server-side branch protection exists.
-- **The gate scripts are resolved from the session's own cwd, with no upward search.** A
-  DSH session is meant to root at the umbrella (`AGENTS.md` Part II rule 2), and the gates
-  live at that root. A session created inside a worktree resolves nothing there and falls
-  through to `$CLAUDE_PROJECT_DIR` and then the process cwd; it does **not** walk up to the
-  umbrella, because climbing out of a session's own checkout is exactly the implicit
-  boundary crossing the rulebook forbids. Point `gates.root` at the checkout that owns the
-  gates if a deployment needs otherwise.
-- **A missing `SOUL.md` still starts the session.** The identity is reported as lost,
-  never invented, and never substituted from elsewhere.
-
-## Layout
-
-```
-lib/index.js       apply(ctx, config, deps) — wires the three seams as ctx.effect registrations
-lib/gates.js       pure: extractCommand, classifyCommand(s), gateScriptFor, resolveGateScripts
-lib/soul.js        pure: readSoul, soulSectionText
-lib/config.js      DEFAULT_CONFIG + normalizeConfig + resolveProjectRoot
-lib/index.d.ts     types for the module, its config and its injectable seams
-test/*.test.js     node:test — every pure helper, plus a three-seam wiring test
-cordis.patch.yml   the profile bundle row
-```
+- A hook that cannot start (no `node` on the shell's `PATH`) lets the command run: that is the
+  bridge's behaviour. A gate that ends with any code but 0 or 2, or does not run, holds its command; the gate scripts end at their own deadline, under the hook's 600 s.
+- `terminal_*` tools, where a preset enables them, are not gated.
+- The bridge has no `SessionEnd`.
+- The gates are a discipline backstop, not a security boundary; branch protection and the
+  `pr-validator` are.
 
 ## Tests
 
 ```sh
-node --test test/*.test.js
+npm install
+CHARLY_UMBRELLA=<an opencharly checkout> node --test test/*.test.js
 ```
 
-No build step and no dependencies: plain ESM, `node:test`, Node ≥ 22.
+Without `CHARLY_UMBRELLA` the cases that run the real gate scripts are skipped.
 
 ## License
 
