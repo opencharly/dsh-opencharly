@@ -70,6 +70,7 @@ test('the SOUL comes from the checkout of the session the prompt is for', () => 
     assert.equal(prompt(record, one), '## Who you are — SOUL.md\n\none\n');
     assert.equal(prompt(record, join(two, 'sub/dir')), '## Who you are — SOUL.md\n\ntwo\n');
     assert.equal(prompt(record, one), '## Who you are — SOUL.md\n\none\n');
+    assert.equal(record.logs.filter((l) => /injecting/.test(l.text)).length, 2, 'once per SOUL.md');
   } finally {
     for (const root of [one, two]) rmSync(root, { recursive: true, force: true });
   }
@@ -81,7 +82,8 @@ test('a checkout without SOUL.md gets the visible warning', () => {
   plugin.apply(ctx);
   try {
     assert.match(prompt(record, root), /SOUL\.md is NOT present/);
-    assert.ok(record.logs.some((l) => l.level === 'warn' && /SOUL is ABSENT/.test(l.text)));
+    prompt(record, root);
+    assert.equal(record.logs.filter((l) => l.level === 'warn' && /SOUL is ABSENT/.test(l.text)).length, 1);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -102,6 +104,25 @@ test('a session outside an umbrella checkout gets no SOUL', () => {
   } finally {
     rmSync(plain, { recursive: true, force: true });
   }
+});
+
+test('without the marker requirement any directory gives its SOUL, and no directory the warning', () => {
+  const plain = mkdtempSync(join(tmpdir(), 'dsh-opencharly-nomarker-'));
+  writeFileSync(join(plain, 'SOUL.md'), 'mine\n');
+  const { ctx, record } = makeFakeCtx();
+  plugin.apply(ctx, { soul: { requireUmbrellaMarker: false } });
+  try {
+    assert.equal(prompt(record, plain), '## Who you are — SOUL.md\n\nmine\n');
+    assert.match(record.sections[0].text({}), /SOUL\.md is NOT present/);
+  } finally {
+    rmSync(plain, { recursive: true, force: true });
+  }
+});
+
+test('the SOUL seam is off by config', () => {
+  const { ctx, record } = makeFakeCtx();
+  plugin.apply(ctx, { soul: { enabled: false } });
+  assert.equal(record.sections.length, 0);
 });
 
 test('a broken session header never breaks prompt assembly', () => {

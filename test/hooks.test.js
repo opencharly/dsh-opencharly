@@ -64,9 +64,12 @@ test('gates: a call\'s workdir is where the commit is judged', real, () => {
 
 test('outside a checkout every hook is silent', () => {
   const plain = mkdtempSync(join(tmpdir(), 'dsh-opencharly-plain-'));
+  // Even when the hook process itself starts inside a checkout: only the call's directory counts.
+  const checkout = fixture({ 'pre-push-gate.sh': 'exit 2' });
   const result = spawnSync(process.execPath, [run, 'pre-push-gate.sh'], {
-    input: JSON.stringify(bash('git push --force', plain)), cwd: plain, encoding: 'utf8'
+    input: JSON.stringify(bash('git push --force', plain)), cwd: checkout, encoding: 'utf8'
   });
+  rmSync(checkout, { recursive: true, force: true });
   assert.deepEqual([result.status, result.stdout, result.stderr], [0, '', '']);
   rmSync(plain, { recursive: true, force: true });
 });
@@ -91,5 +94,37 @@ test('stop: a block holds once, then the gate hears that the session is continui
   // Allowed once, so the next stop is judged afresh.
   assert.equal(hook('stop-gate.sh', payload).status, 2);
   assert.equal(hook('stop-gate.sh', payload).status, 0);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('a script that cannot run holds a command, and never a turn', () => {
+  const root = fixture({ 'stop-gate.sh': 'exit 0', 'pre-push-gate.sh': 'kill -9 $$' });
+  for (const payload of [bash('git push', root), bash('git push', root, { workdir: 'no-such-dir' })]) {
+    const gate = hook('pre-push-gate.sh', payload);
+    assert.equal(gate.status, 2);
+    assert.match(gate.stderr, /pre-push-gate\.sh could not run/);
+  }
+  assert.equal(hook('stop-gate.sh', { cwd: join(root, 'gone'), session_id: 'x' }).status, 1);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('session start: a script that prints nothing adds no context', () => {
+  const root = fixture({ 'session-start.sh': 'exit 0' });
+  assert.equal(hook('session-start.sh', { cwd: root, session_id: 's-2' }).stdout, '');
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('stop: any session id makes a usable marker, and one that cannot be written ends the turn', () => {
+  const root = fixture({ 'stop-gate.sh': 'exit 2' });
+  const id = `a/b-${process.pid}-${Date.now()}`;
+  assert.equal(hook('stop-gate.sh', { cwd: root, session_id: id }).status, 2);
+  const blocked = `blocked-${process.pid}-${Date.now()}`;
+  const marker = join(tmpdir(), `dsh-opencharly-stop-${blocked}`);
+  mkdirSync(marker);
+  const result = hook('stop-gate.sh', { cwd: root, session_id: blocked });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /cannot remember this Stop block/);
+  rmSync(marker, { recursive: true, force: true });
+  rmSync(join(tmpdir(), `dsh-opencharly-stop-${id.replace(/[^\w-]/g, '')}`), { force: true });
   rmSync(root, { recursive: true, force: true });
 });

@@ -120,7 +120,7 @@ test('rearm: paused / blocked / complete goals are NOT re-armed, and the reason 
 test('rearm: a non-human event does not re-arm anything', async () => {
   for (const type of ['assistant/message', 'turn/start', 'step/start', 'tool/call']) {
     const { listener, record } = rearmListener({ goal: { phase: 'active', revision: 1 } });
-    await listener.handler({ id: 's1' }, { type });
+    await listener.handler({ id: 's1' }, { type, data: HUMAN.data });
     assert.equal(record.resumed.length, 0, `${type} must not re-arm`);
   }
 });
@@ -133,6 +133,13 @@ test('rearm: a user/message the human did not write does not re-arm', async () =
   }
 });
 
+test('rearm: a goal that is already armed is left alone', async () => {
+  const { listener, record } = rearmListener({ goal: { id: 'g1', phase: 'active', revision: 1, activation: 'armed' } });
+  await listener.handler({ id: 's1' }, HUMAN);
+  assert.equal(record.resumed.length, 0);
+  assert.ok(!record.logs.some((l) => l.text.includes('re-armed')));
+});
+
 test('rearm: a session with no agent, or no goal, is a silent no-op', async () => {
   const noAgent = rearmListener({ goal: { phase: 'active', revision: 1 } });
   await noAgent.listener.handler({ id: 'other-session' }, HUMAN);
@@ -141,6 +148,7 @@ test('rearm: a session with no agent, or no goal, is a silent no-op', async () =
   const noGoal = rearmListener({ goal: undefined });
   await noGoal.listener.handler({ id: 's1' }, HUMAN);
   assert.equal(noGoal.record.resumed.length, 0);
+  for (const { logs } of [noAgent.record, noGoal.record]) assert.ok(!logs.some((l) => l.level === 'warn'), 'silent');
 });
 
 // ── a profile without dsh-goal must keep working ─────────────────────────────────
@@ -150,6 +158,7 @@ test('rearm: absent agents/goals services are tolerated, never thrown on', async
     const { listener, record } = rearmListener({ goal: { phase: 'active', revision: 1 }, ...opts });
     await assert.doesNotReject(listener.handler({ id: 's1' }, HUMAN));
     assert.equal(record.resumed.length, 0);
+    assert.ok(!record.logs.some((l) => l.level === 'warn'), 'silent, not a caught error');
   }
 });
 

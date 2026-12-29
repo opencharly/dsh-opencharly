@@ -15,8 +15,8 @@ function main() {
   const payload = JSON.parse(readFileSync(0, 'utf8'));
   // A bash call's `workdir` is where its command runs; the gates read that from `cwd`.
   const workdir = payload.tool_input?.workdir;
-  if (workdir) payload.cwd = resolve(payload.cwd ?? '.', workdir);
-  const root = umbrellaRoot(payload.cwd) ?? umbrellaRoot(process.cwd());
+  if (workdir) payload.cwd = resolve(payload.cwd, workdir);
+  const root = umbrellaRoot(payload.cwd);
   if (root === null) return 0;
 
   const session = String(payload.session_id ?? '');
@@ -29,7 +29,7 @@ function main() {
   const gate = script.endsWith('-gate.sh') && !stop;
   const result = spawnSync('bash', [join(root, '.claude/hooks', script)], {
     input: `${JSON.stringify(payload)}\n`,
-    cwd: existsSync(payload.cwd ?? '') ? payload.cwd : root,
+    cwd: payload.cwd,
     env: { ...process.env, CLAUDE_PROJECT_DIR: root, DSH_SESSION_ID: session },
     encoding: 'utf8'
   });
