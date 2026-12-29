@@ -22,10 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 22 is the shipped floor (package.json engines.node) and the LTS the
-        # production profile runs; 24 is the current line. The matrix exists so a
-        # Node-only breakage cannot hide behind one runtime.
-        node: ['22', '24']
+        # The two lines package.json's engines.node names, which are dsh's own.
+        node: ['24', '26']
         os: [ubuntu-latest]
 
     steps:
@@ -35,12 +33,23 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
+      # The gate tests run the umbrella's real hook scripts.
+      - uses: actions/checkout@v4
+        with:
+          repository: opencharly/opencharly
+          path: umbrella
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
       - name: Syntax-check every shipped module
         run: |
-          for file in lib/*.js; do
+          for file in lib/*.js hooks/*.mjs; do
             node --check "$file"
             echo "ok $file"
           done
 
       - name: Run the test suite
+        env:
+          CHARLY_UMBRELLA: ${{ github.workspace }}/umbrella
         run: node --test test/*.test.js
