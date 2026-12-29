@@ -95,6 +95,10 @@ test('a session outside an umbrella checkout gets no SOUL', () => {
   try {
     assert.equal(prompt(record, plain), '');
     assert.equal(record.sections[0].text({}), '');
+    prompt(record, plain);
+    const notes = record.logs.filter((l) => /SOUL not injected/.test(l.text));
+    assert.equal(notes.length, 1, 'the reason is logged once per directory');
+    assert.ok(!record.logs.some((l) => /provider failed/.test(l.text)), 'the provider did not throw');
   } finally {
     rmSync(plain, { recursive: true, force: true });
   }
